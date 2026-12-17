@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/AliyunContainerService/image-syncer/pkg/utils"
+	"github.com/AliyunContainerService/image-syncer/pkg/utils/auth"
 	"github.com/containers/image/v5/docker"
 	"github.com/containers/image/v5/manifest"
 	"github.com/containers/image/v5/types"
@@ -51,6 +52,15 @@ func NewImageSource(registry, repository, tagOrDigest, username, password string
 
 	ctx := context.WithValue(context.Background(), utils.CTXKey("ImageSource"), repository)
 	if username != "" && password != "" {
+		if auth.IsGCRPermanentServiceAccountToken(registry, username) {
+			token, _, err := auth.GCPTokenFromCreds(password)
+			if err != nil {
+				return nil, err
+			}
+
+			password = token
+			username = "oauth2accesstoken"
+		}
 		sysctx.DockerAuthConfig = &types.DockerAuthConfig{
 			Username: username,
 			Password: password,
@@ -114,6 +124,9 @@ func (i *ImageSource) GetABlob(blobInfo types.BlobInfo) (io.ReadCloser, int64, e
 
 // Close an ImageSource
 func (i *ImageSource) Close() error {
+	if i.source == nil {
+		return nil
+	}
 	return i.source.Close()
 }
 

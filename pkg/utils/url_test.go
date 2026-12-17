@@ -60,3 +60,10 @@ func TestURL(t *testing.T) {
 	assert.Equal(t, DockerHubURL, repoURLs[8].GetRegistry())
 	assert.Equal(t, "bbb", repoURLs[9].GetTagOrDigest())
 }
+
+func TestGenerateRepoURLsInvalidCommaWithoutTag(t *testing.T) {
+	_, err := GenerateRepoURLs("example.com/repo,v2", func(registry, repository string) ([]string, error) {
+		return nil, nil
+	})
+	assert.Error(t, err)
+}

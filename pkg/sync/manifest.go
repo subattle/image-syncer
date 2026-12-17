@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/AliyunContainerService/image-syncer/pkg/utils/types"
 	"github.com/opencontainers/go-digest"
 
 	"github.com/containers/image/v5/manifest"
@@ -27,8 +28,8 @@ type ManifestInfo struct {
 // For list type manifest, the origin manifest info might be modified because of platform filters, and a nil manifest
 // object will be returned if no sub manifest need to transport.
 // For non-list type manifests, which doesn't match the filters, a nil manifest object will be returned.
-func GenerateManifestObj(manifestBytes []byte, manifestType string, osFilterList, archFilterList []string,
-	i *ImageSource, parent *manifest.Schema2List) (interface{}, []byte, []*ManifestInfo, error) {
+func GenerateManifestObj(manifestBytes []byte, manifestType string, filter types.ManifestFilter,
+	i *ImageSource, isSubManifest bool) (interface{}, []byte, []*ManifestInfo, error) {
 
 	switch manifestType {
 	case manifest.DockerV2Schema2MediaType:
@@ -38,7 +39,7 @@ func GenerateManifestObj(manifestBytes []byte, manifestType string, osFilterList
 		}
 
 		// platform info stored in config blob
-		if parent == nil && manifestObj.ConfigInfo().Digest != "" {
+		if !isSubManifest && filter.HasPlatformFilters() && manifestObj.ConfigInfo().Digest != "" {
 			blob, _, err := i.GetABlob(manifestObj.ConfigInfo())
 			if err != nil {
 				return nil, nil, nil, err
@@ -48,10 +49,14 @@ func GenerateManifestObj(manifestBytes []byte, manifestType string, osFilterList
 			if err != nil {
 				return nil, nil, nil, err
 			}
-			results := gjson.GetManyBytes(bytes, "architecture", "os")
+			results := gjson.GetManyBytes(bytes, "architecture", "os", "variant")
 
-			if !platformValidate(osFilterList, archFilterList,
-				&manifest.Schema2PlatformSpec{Architecture: results[0].String(), OS: results[1].String()}) {
+			if !platformValidate(filter,
+				&manifest.Schema2PlatformSpec{
+					Architecture: results[0].String(),
+					OS:           results[1].String(),
+					Variant:      results[2].String(),
+				}) {
 				return nil, nil, nil, nil
 			}
 		}
@@ -64,18 +69,40 @@ func GenerateManifestObj(manifestBytes []byte, manifestType string, osFilterList
 		}
 
 		// v1 only support architecture and this field is for information purposes and not currently used by the engine.
-		if parent == nil && !platformValidate(osFilterList, archFilterList,
+		if !isSubManifest && !platformValidate(filter,
 			&manifest.Schema2PlatformSpec{Architecture: manifestObj.Architecture}) {
 			return nil, nil, nil, nil
 		}
 
 		return manifestObj, manifestBytes, nil, nil
 	case specsv1.MediaTypeImageManifest:
-		//TODO: platform filter?
 		manifestObj, err := manifest.OCI1FromManifest(manifestBytes)
 		if err != nil {
 			return nil, nil, nil, err
 		}
+
+		if !isSubManifest && filter.HasPlatformFilters() && manifestObj.ConfigInfo().Digest != "" {
+			blob, _, err := i.GetABlob(manifestObj.ConfigInfo())
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			defer blob.Close()
+			bytes, err := io.ReadAll(blob)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			results := gjson.GetManyBytes(bytes, "architecture", "os", "variant")
+
+			if !platformValidate(filter,
+				&manifest.Schema2PlatformSpec{
+					Architecture: results[0].String(),
+					OS:           results[1].String(),
+					Variant:      results[2].String(),
+				}) {
+				return nil, nil, nil, nil
+			}
+		}
+
 		return manifestObj, manifestBytes, nil, nil
 	case manifest.DockerV2ListMediaType:
 		var subManifestInfoSlice []*ManifestInfo
@@ -87,9 +114,13 @@ func GenerateManifestObj(manifestBytes []byte, manifestType string, osFilterList
 
 		var filteredDescriptors []manifest.Schema2ManifestDescriptor
 
-		for index, manifestDescriptorElem := range manifestSchemaListObj.Manifests {
-			// select os and arch
-			if !platformValidate(osFilterList, archFilterList, &manifestDescriptorElem.Platform) {
+		for _, manifestDescriptorElem := range manifestSchemaListObj.Manifests {
+			if filter.ShouldSkipUnknown() && isUnknownManifest(&manifestDescriptorElem.Platform, nil) {
+				continue
+			}
+
+			// select platform/os/arch
+			if !platformValidate(filter, &manifestDescriptorElem.Platform) {
 				continue
 			}
 
@@ -101,17 +132,20 @@ func GenerateManifestObj(manifestBytes []byte, manifestType string, osFilterList
 
 			//TODO: will the sub manifest be list-type?
 			subManifest, _, _, err := GenerateManifestObj(mfstBytes, mfstType,
-				archFilterList, osFilterList, i, manifestSchemaListObj)
+				filter, i, true)
 			if err != nil {
 				return nil, nil, nil, err
 			}
 
 			if subManifest != nil {
+				mfstObj, ok := subManifest.(manifest.Manifest)
+				if !ok {
+					return nil, nil, nil, fmt.Errorf("unexpected non-image sub manifest type: %v", mfstType)
+				}
+				digestCopy := manifestDescriptorElem.Digest
 				subManifestInfoSlice = append(subManifestInfoSlice, &ManifestInfo{
-					Obj: subManifest.(manifest.Manifest),
-
-					// cannot use &manifestDescriptorElem.Digest here, because manifestDescriptorElem is a fixed copy object
-					Digest: &manifestSchemaListObj.Manifests[index].Digest,
+					Obj:    mfstObj,
+					Digest: &digestCopy,
 					Bytes:  mfstBytes,
 				})
 			}
@@ -122,14 +156,17 @@ func GenerateManifestObj(manifestBytes []byte, manifestType string, osFilterList
 			return nil, nil, nil, nil
 		}
 
-		// return a new Schema2List
+		// return a new Schema2List only when filtered
 		if len(filteredDescriptors) != len(manifestSchemaListObj.Manifests) {
 			manifestSchemaListObj.Manifests = filteredDescriptors
+			newManifestBytes, err := manifestSchemaListObj.Serialize()
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			return manifestSchemaListObj, newManifestBytes, subManifestInfoSlice, nil
 		}
 
-		newManifestBytes, _ := manifestSchemaListObj.Serialize()
-
-		return manifestSchemaListObj, newManifestBytes, subManifestInfoSlice, nil
+		return manifestSchemaListObj, manifestBytes, subManifestInfoSlice, nil
 	case specsv1.MediaTypeImageIndex:
 		var subManifestInfoSlice []*ManifestInfo
 
@@ -140,12 +177,23 @@ func GenerateManifestObj(manifestBytes []byte, manifestType string, osFilterList
 
 		var filteredDescriptors []specsv1.Descriptor
 
-		for index, descriptor := range ociIndexesObj.Manifests {
-			// select os and arch
-			if !platformValidate(osFilterList, archFilterList, &manifest.Schema2PlatformSpec{
-				Architecture: descriptor.Platform.Architecture,
-				OS:           descriptor.Platform.OS,
-			}) {
+		for _, descriptor := range ociIndexesObj.Manifests {
+			var platform *manifest.Schema2PlatformSpec
+			if descriptor.Platform != nil {
+				platform = &manifest.Schema2PlatformSpec{
+					Architecture: descriptor.Platform.Architecture,
+					OS:           descriptor.Platform.OS,
+					OSVersion:    descriptor.Platform.OSVersion,
+					Variant:      descriptor.Platform.Variant,
+				}
+			}
+
+			if filter.ShouldSkipUnknown() && isUnknownManifest(platform, descriptor.Annotations) {
+				continue
+			}
+
+			// select platform/os/arch
+			if !platformValidate(filter, platform) {
 				continue
 			}
 
@@ -158,17 +206,20 @@ func GenerateManifestObj(manifestBytes []byte, manifestType string, osFilterList
 
 			//TODO: will the sub manifest be list-type?
 			subManifest, _, _, innerErr := GenerateManifestObj(mfstBytes, mfstType,
-				archFilterList, osFilterList, i, nil)
+				filter, i, true)
 			if innerErr != nil {
-				return nil, nil, nil, err
+				return nil, nil, nil, innerErr
 			}
 
 			if subManifest != nil {
+				mfstObj, ok := subManifest.(manifest.Manifest)
+				if !ok {
+					return nil, nil, nil, fmt.Errorf("unexpected non-image sub manifest type: %v", mfstType)
+				}
+				digestCopy := descriptor.Digest
 				subManifestInfoSlice = append(subManifestInfoSlice, &ManifestInfo{
-					Obj: subManifest.(manifest.Manifest),
-
-					// cannot use &descriptor.Digest here, because descriptor is a fixed copy object
-					Digest: &ociIndexesObj.Manifests[index].Digest,
+					Obj:    mfstObj,
+					Digest: &digestCopy,
 					Bytes:  mfstBytes,
 				})
 			}
@@ -179,37 +230,97 @@ func GenerateManifestObj(manifestBytes []byte, manifestType string, osFilterList
 			return nil, nil, nil, nil
 		}
 
-		// return a new Schema2List
+		// return a new OCI index only when filtered
 		if len(filteredDescriptors) != len(ociIndexesObj.Manifests) {
 			ociIndexesObj.Manifests = filteredDescriptors
+			newManifestBytes, err := ociIndexesObj.Serialize()
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			return ociIndexesObj, newManifestBytes, subManifestInfoSlice, nil
 		}
 
-		newManifestBytes, _ := ociIndexesObj.Serialize()
-
-		return ociIndexesObj, newManifestBytes, subManifestInfoSlice, nil
+		return ociIndexesObj, manifestBytes, subManifestInfoSlice, nil
 	default:
 		return nil, nil, nil, fmt.Errorf("unsupported manifest type: %v", manifestType)
 	}
 }
 
+// isUnknownManifest returns true if the manifest descriptor represents an attestation manifest
+// or has missing/unknown OS or architecture.
+func isUnknownManifest(platform *manifest.Schema2PlatformSpec, annotations map[string]string) bool {
+	if annotations["vnd.docker.reference.type"] == "attestation-manifest" {
+		return true
+	}
+	if platform == nil {
+		return true
+	}
+	if platform.OS == "" || strings.EqualFold(platform.OS, "unknown") {
+		return true
+	}
+	if platform.Architecture == "" || strings.EqualFold(platform.Architecture, "unknown") {
+		return true
+	}
+	return false
+}
+
 // compare first:second to pat, second is optional
 func colonMatch(pat string, first string, second string) bool {
-	if strings.Index(pat, first) != 0 {
+	if first == "" || strings.Index(pat, first) != 0 {
 		return false
 	}
 
 	return len(first) == len(pat) || (pat[len(first)] == ':' && pat[len(first)+1:] == second)
 }
 
+// platformSpecMatch matches a platform specification like "linux/amd64", "linux/arm/v7",
+// "linux/arm:v7", or "windows:10.0.17763/amd64".
+func platformSpecMatch(spec string, platform *manifest.Schema2PlatformSpec) bool {
+	if platform == nil || platform.OS == "" || platform.Architecture == "" {
+		return false
+	}
+
+	parts := strings.Split(strings.TrimSpace(spec), "/")
+	if len(parts) < 2 || len(parts) > 3 {
+		return false
+	}
+
+	osSpec := strings.TrimSpace(parts[0])
+	archSpec := strings.TrimSpace(parts[1])
+	if len(parts) == 3 {
+		archSpec = archSpec + ":" + strings.TrimSpace(parts[2])
+	}
+
+	return colonMatch(osSpec, platform.OS, platform.OSVersion) &&
+		colonMatch(archSpec, platform.Architecture, platform.Variant)
+}
+
 // Match platform selector according to the source image and its platform.
-// If platform.OS is not specified, the manifest will never be filtered, the same with platform.Architecture.
-func platformValidate(osFilterList, archFilterList []string, platform *manifest.Schema2PlatformSpec) bool {
+// If platform.OS is not specified, the manifest will never be filtered by OS list, the same with platform.Architecture.
+func platformValidate(filter types.ManifestFilter, platform *manifest.Schema2PlatformSpec) bool {
+	if platform == nil {
+		return !filter.HasPlatformFilters()
+	}
+
+	if len(filter.Platforms) != 0 {
+		matched := false
+		for _, p := range filter.Platforms {
+			if platformSpecMatch(p, platform) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+
 	osMatched := true
 	archMatched := true
 
-	if len(osFilterList) != 0 && platform.OS != "" {
+	if len(filter.OS) != 0 && platform.OS != "" {
 		osMatched = false
-		for _, o := range osFilterList {
+		for _, o := range filter.OS {
 			// match os:osversion
 			if colonMatch(o, platform.OS, platform.OSVersion) {
 				osMatched = true
@@ -217,9 +328,9 @@ func platformValidate(osFilterList, archFilterList []string, platform *manifest.
 		}
 	}
 
-	if len(archFilterList) != 0 && platform.Architecture != "" {
+	if len(filter.Arch) != 0 && platform.Architecture != "" {
 		archMatched = false
-		for _, a := range archFilterList {
+		for _, a := range filter.Arch {
 			// match architecture:variant
 			if colonMatch(a, platform.Architecture, platform.Variant) {
 				archMatched = true

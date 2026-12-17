@@ -50,6 +50,8 @@ func (m *ManifestTask) Run() ([]Task, string, error) {
 	}
 
 	if m.primary == nil {
+		_ = m.source.Close()
+		_ = m.destination.Close()
 		return nil, resultMsg, nil
 	}
 

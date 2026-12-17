@@ -93,6 +93,7 @@ in `docker pull/push` commands, but still something different in the "tags and d
 6. If the destination images url has no digest or tags, it means the source images will keep the same tags or digest after being synced.
 7. The destination images url can have more than one tags, the number of which must be the same with the tags in the source images url, then all the source images' tags will be changed to a new one (correspond from left to right).
 8. The "destination images url" can also be an array, each of which follows the rules above.
+9. The value can also be an object (`dest`, `platforms`, `os`, `arch`, `skip_unknown`) to select which manifests to sync per image rule (overriding global settings in `config.yaml`/`config.json` or CLI flags).
 
 You can find the example in [images.yaml](examples/images.yaml) and [images.json](examples/images.json), here we use [images.yaml](examples/images.yaml) for explaination:
 
@@ -105,6 +106,12 @@ quay.io/coreos/kube-rbac-proxy:v1.1:
   - quay.io/ruohe/kube-rbac-proxy1
   - quay.io/ruohe/kube-rbac-proxy2
 quay.io/coreos/kube-rbac-proxy:/a+/: quay.io/ruohe/kube-rbac-proxy
+quay.io/coreos/kube-rbac-proxy:v2.0:
+  dest: quay.io/ruohe/kube-rbac-proxy
+  platforms:
+    - linux/amd64
+    - linux/arm64
+  skip_unknown: true
 ```
 
 ### Parameters
@@ -129,9 +136,14 @@ quay.io/coreos/kube-rbac-proxy:/a+/: quay.io/ruohe/kube-rbac-proxy
     --retries    Times to retry failed tasks, default value is 2, the retries of failed tasks will start after all the tasks
                  are executed once, this can resolve most occasional network problems during synchronization
 
+    --platform   Platform list (e.g. linux/amd64, linux/arm64, linux/arm/v7) to filter source manifests
+
     --os         OS list to filter source tags, not works for docker v2 schema1 media, takes no effect if empty
 
     --arch       Architecture list to filter source tags, takes no effect if empty
+
+    --skip-unknown-manifest
+                 Skip manifests with unknown/empty platform or attestation manifests in manifest lists / OCI image indexes
 
     --force      Force update manifest whether the destination manifest exists
 ```

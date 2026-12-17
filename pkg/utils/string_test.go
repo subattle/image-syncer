@@ -16,6 +16,8 @@ func TestString(t *testing.T) {
 			"registry.hub.docker.io/library/nginx", "registry.hub.docker.io/libr",
 		}, {
 			"registry.hub.docker.io/library/nginx", "",
+		}, {
+			"registry.hub.docker.io/library/nginx", "registry.hub.docker.io/library/nginx",
 		},
 	}
 
@@ -29,4 +31,5 @@ func TestString(t *testing.T) {
 	assert.Equal(t, true, results[1])
 	assert.Equal(t, false, results[2])
 	assert.Equal(t, false, results[3])
+	assert.Equal(t, true, results[4])
 }

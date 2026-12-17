@@ -22,22 +22,21 @@ type URLTask struct {
 	sourceAuth      types.Auth
 	destinationAuth types.Auth
 
-	osFilterList, archFilterList []string
+	manifestFilter types.ManifestFilter
 
 	forceUpdate bool
 }
 
 func NewURLTask(source, destination *utils.RepoURL,
 	sourceAuth, destinationAuth types.Auth,
-	osFilterList, archFilterList []string,
+	manifestFilter types.ManifestFilter,
 	forceUpdate bool) Task {
 	return &URLTask{
 		source:          source,
 		destination:     destination,
 		sourceAuth:      sourceAuth,
 		destinationAuth: destinationAuth,
-		osFilterList:    osFilterList,
-		archFilterList:  archFilterList,
+		manifestFilter:  manifestFilter,
 		forceUpdate:     forceUpdate,
 	}
 }
@@ -52,12 +51,19 @@ func (u *URLTask) Run() ([]Task, string, error) {
 	imageDestination, err := sync.NewImageDestination(u.destination.GetRegistry(), u.destination.GetRepo(),
 		u.destination.GetTagOrDigest(), u.destinationAuth.Username, u.destinationAuth.Password, u.destinationAuth.Insecure)
 	if err != nil {
+		_ = imageSource.Close()
 		return nil, "", fmt.Errorf("generate %s image destination error: %v", u.destination.String(), err)
 	}
 
-	tasks, msg, err := u.generateSyncTasks(imageSource, imageDestination, u.osFilterList, u.archFilterList)
+	tasks, msg, err := u.generateSyncTasks(imageSource, imageDestination)
 	if err != nil {
+		_ = imageSource.Close()
+		_ = imageDestination.Close()
 		return nil, "", fmt.Errorf("failed to generate manifest/blob tasks: %v", err)
+	}
+	if len(tasks) == 0 {
+		_ = imageSource.Close()
+		_ = imageDestination.Close()
 	}
 
 	return tasks, msg, nil
@@ -94,8 +100,7 @@ func (u *URLTask) Type() Type {
 }
 
 // generateSyncTasks generates blob/manifest tasks.
-func (u *URLTask) generateSyncTasks(source *sync.ImageSource, destination *sync.ImageDestination,
-	osFilterList, archFilterList []string) ([]Task, string, error) {
+func (u *URLTask) generateSyncTasks(source *sync.ImageSource, destination *sync.ImageDestination) ([]Task, string, error) {
 	var results []Task
 	var resultMsg string
 
@@ -106,7 +111,7 @@ func (u *URLTask) generateSyncTasks(source *sync.ImageSource, destination *sync.
 	}
 
 	destManifestObj, destManifestBytes, subManifestInfoSlice, err := sync.GenerateManifestObj(manifestBytes,
-		manifestType, osFilterList, archFilterList, source, nil)
+		manifestType, u.manifestFilter, source, false)
 	if err != nil {
 		return nil, resultMsg, fmt.Errorf(" failed to get manifest info: %v", err)
 	}
@@ -134,9 +139,13 @@ func (u *URLTask) generateSyncTasks(source *sync.ImageSource, destination *sync.
 
 		destManifestTask.counter = concurrent.NewCounter(len(blobInfos), len(blobInfos))
 
-		for _, info := range blobInfos {
-			// only append blob tasks
-			results = append(results, NewBlobTask(destManifestTask, info))
+		if len(blobInfos) == 0 {
+			results = append(results, destManifestTask)
+		} else {
+			for _, info := range blobInfos {
+				// only append blob tasks
+				results = append(results, NewBlobTask(destManifestTask, info))
+			}
 		}
 	} else {
 		// list type image
@@ -160,9 +169,13 @@ func (u *URLTask) generateSyncTasks(source *sync.ImageSource, destination *sync.
 			subManifestTask := NewManifestTask(destManifestTask, source, destination,
 				concurrent.NewCounter(len(blobInfos), len(blobInfos)), mfstInfo.Bytes, mfstInfo.Digest)
 
-			for _, info := range blobInfos {
-				// only append blob tasks
-				results = append(results, NewBlobTask(subManifestTask, info))
+			if len(blobInfos) == 0 {
+				results = append(results, subManifestTask)
+			} else {
+				for _, info := range blobInfos {
+					// only append blob tasks
+					results = append(results, NewBlobTask(subManifestTask, info))
+				}
 			}
 		}
 		destManifestTask.counter = concurrent.NewCounter(noExistSubManifestCounter, noExistSubManifestCounter)

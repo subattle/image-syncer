@@ -94,6 +94,7 @@ quay.io/coreos:
 6. 目标镜像 url 可以不包含 tag 和 digest，表示所有需同步的镜像保持其镜像 tag 或者 digest 不变
 7. 目标镜像 url 可以包含多个 tag 或者 digest，数量必须与源镜像 url 中的 tag 数量相同，此时，同步后的镜像 tag 会被修改成目标镜像 url 中指定的镜像 tag（按照从左到右顺序对应）
 8. 支持同时指定多个目标镜像 url，此时 "目标镜像 url" 为数组的形式，数组的每个元素（字符串）都需要满足前面的规则
+9. 支持以对象形式按单个镜像指定要同步的 manifest（字段：`dest`、`platforms`、`os`、`arch`、`skip_unknown`），会覆盖 `config.yaml`/`config.json` 顶层或命令行传入的全局默认过滤规则
 
 镜像同步规则文件通过 `--images` 参数传入，具体文件样例可以参考 [images.yaml](examples/images.yaml) 和 [images.json](examples/images.json)，这里以 [images.yaml](examples/images.yaml) 为例。 示例如下：
 
@@ -106,6 +107,12 @@ quay.io/coreos/kube-rbac-proxy:v1.1:
   - quay.io/ruohe/kube-rbac-proxy1
   - quay.io/ruohe/kube-rbac-proxy2
 quay.io/coreos/kube-rbac-proxy:/a+/: quay.io/ruohe/kube-rbac-proxy
+quay.io/coreos/kube-rbac-proxy:v2.0:
+  dest: quay.io/ruohe/kube-rbac-proxy
+  platforms:
+    - linux/amd64
+    - linux/arm64
+  skip_unknown: true
 ```
 
 ### 更多参数
@@ -128,9 +135,14 @@ quay.io/coreos/kube-rbac-proxy:/a+/: quay.io/ruohe/kube-rbac-proxy
 
     --retries    失败同步任务的重试次数，默认为2，重试会在所有任务都被执行一遍之后开始，并且也会重新尝试对应次数生成失败任务的生成。一些偶尔出现的网络错误比如io timeout、TLS handshake timeout，都可以通过设置重试次数来减少失败的任务数量
 
+    --platform   用来按平台组合过滤源 manifest（如 linux/amd64、linux/arm64、linux/arm/v7）
+
     --os         用来过滤源 tag 的 os 列表，为空则没有任何过滤要求，只对非 docker v2 schema1 media 类型的镜像格式有效
 
     --arch       用来过滤源 tag 的 architecture 列表，为空则没有任何过滤要求
+
+    --skip-unknown-manifest
+                 在同步 Manifest List / OCI Image Index 时，跳过 platform 为空、os/arch 为 unknown 以及 attestation 类型的子 manifest
 
     --force      同步已经存在的、被忽略的镜像，这个操作会更新已存在镜像的时间戳
 ```

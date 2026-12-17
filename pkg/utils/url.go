@@ -97,8 +97,13 @@ func GenerateRepoURLs(url string, externalTagsOrDigest func(registry, repository
 				return nil, fmt.Errorf("failed to parse first tag with url %v: %v", slice[0], err)
 			}
 
-			urlWithoutTagOrDigest = ref.(reference.NamedTagged).Name()
-			tagsOrDigest = append(tagsOrDigest, ref.(reference.NamedTagged).Tag())
+			taggedRef, ok := ref.(reference.NamedTagged)
+			if !ok {
+				return nil, fmt.Errorf("invalid repository url %v: missing tag before ','", url)
+			}
+
+			urlWithoutTagOrDigest = taggedRef.Name()
+			tagsOrDigest = append(tagsOrDigest, taggedRef.Tag())
 			tagsOrDigest = append(tagsOrDigest, slice[1:]...)
 		}
 	}
@@ -110,7 +115,7 @@ func GenerateRepoURLs(url string, externalTagsOrDigest func(registry, repository
 		newURL := registry + "/" + repo + AttachConnectorToTagOrDigest(item)
 		ref, err = reference.ParseNormalizedNamed(newURL)
 		if err != nil {
-			return nil, fmt.Errorf("failed to parese canonical url: %v", newURL)
+			return nil, fmt.Errorf("failed to parse canonical url: %v", newURL)
 		}
 
 		result = append(result, &RepoURL{

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"github.com/fatih/color"
@@ -39,11 +40,11 @@ type Client struct {
 
 // NewSyncClient creates a synchronization client
 func NewSyncClient(configFile, authFile, imagesFile, logFile, successImagesFile, outputImagesFormat string,
-	routineNum, retries int, osFilterList, archFilterList []string, forceUpdate bool) (*Client, error) {
+	routineNum, retries int, manifestFilter types.ManifestFilter, forceUpdate bool) (*Client, error) {
 
 	logger := NewFileLogger(logFile)
 
-	config, err := NewSyncConfig(configFile, authFile, imagesFile, osFilterList, archFilterList, logger)
+	config, err := NewSyncConfig(configFile, authFile, imagesFile, manifestFilter, logger)
 	if err != nil {
 		return nil, fmt.Errorf("generate config error: %v", err)
 	}
@@ -72,16 +73,17 @@ func NewSyncClient(configFile, authFile, imagesFile, logFile, successImagesFile,
 func (c *Client) Run() error {
 	start := time.Now()
 
-	imageList, err := types.NewImageList(c.config.ImageList)
+	imageRules, err := types.NewImageRules(c.config.ImageList)
 	if err != nil {
 		return fmt.Errorf("failed to get image list: %v", err)
 	}
 
-	for source, destList := range imageList {
-		for _, dest := range destList {
+	for source, rule := range imageRules {
+		effectiveFilter := c.config.manifestFilter.Merge(rule.Filter)
+		for _, dest := range rule.Destinations {
 			// TODO: support multiple destinations for one task
 			ruleTask, err := task.NewRuleTask(source, dest,
-				c.config.osFilterList, c.config.archFilterList,
+				effectiveFilter,
 				func(repository string) types.Auth {
 					auth, exist := c.config.GetAuth(repository)
 					if !exist {
@@ -98,7 +100,18 @@ func (c *Client) Run() error {
 		}
 	}
 
-	routinePool, _ := ants.NewPoolWithFunc(c.routineNum, func(i interface{}) {
+	var inFlight atomic.Int64
+	notify := make(chan struct{}, 1)
+
+	routinePool, err := ants.NewPoolWithFunc(c.routineNum, func(i interface{}) {
+		defer func() {
+			inFlight.Add(-1)
+			select {
+			case notify <- struct{}{}:
+			default:
+			}
+		}()
+
 		tTask, ok := i.(task.Task)
 		if !ok {
 			c.logger.Errorf("invalid task %v", i)
@@ -116,7 +129,7 @@ func (c *Client) Run() error {
 			c.logger.Errorf("Failed to executed %v: %v. Now %v/%v tasks have been processed.", tTask.String(), err,
 				finishedNumString, totalNumString)
 		} else {
-			if tTask.Type() == task.ManifestType {
+			if tTask.Type() == task.ManifestType && tTask.GetPrimary() == nil {
 				// TODO: the ignored images will not be recorded in success images list
 				c.successImagesList.Add(tTask.GetSource().String(), tTask.GetDestination().String())
 			}
@@ -135,24 +148,29 @@ func (c *Client) Run() error {
 			c.taskCounter.IncreaseTotal()
 		}
 	})
+	if err != nil {
+		return fmt.Errorf("failed to create goroutine pool: %v", err)
+	}
 	defer routinePool.Release()
 
-	if err = c.handleTasks(routinePool); err != nil {
+	if err = c.handleTasks(routinePool, &inFlight, notify); err != nil {
 		c.logger.Errorf("Failed to handle tasks: %v", err)
 	}
 
 	for times := 0; times < c.retries; times++ {
+		if c.failedTaskList.Len() == 0 {
+			break
+		}
+
 		c.taskCounter, c.failedTaskCounter = c.failedTaskCounter, concurrent.NewCounter(0, 0)
 
-		if c.failedTaskList.Len() != 0 {
-			c.taskList.PushBackList(c.failedTaskList)
-			c.failedTaskList.Reset()
-		}
+		c.taskList.PushBackList(c.failedTaskList)
+		c.failedTaskList.Reset()
 
 		if c.taskList.Len() != 0 {
 			// retry to handle task
 			c.logger.Infof("Start to retry tasks, please wait ...")
-			if err = c.handleTasks(routinePool); err != nil {
+			if err = c.handleTasks(routinePool, &inFlight, notify); err != nil {
 				c.logger.Errorf("Failed to handle tasks: %v", err)
 			}
 		}
@@ -160,13 +178,14 @@ func (c *Client) Run() error {
 
 	endMsg := fmt.Sprintf("Synchronization finished, %v tasks failed, cost %v.",
 		c.failedTaskList.Len(), time.Since(start).String())
-	c.logger.Infof(color.New(color.FgGreen).Sprintf(endMsg))
+	c.logger.Info(color.New(color.FgGreen).Sprint(endMsg))
 
 	if len(c.successImagesFile) != 0 {
 		file, err := os.OpenFile(c.successImagesFile, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0666)
 		if err != nil {
 			return fmt.Errorf("open file %v error: %v", c.successImagesFile, err)
 		}
+		defer file.Close()
 
 		if c.outputImagesFormat == "json" {
 			encoder := json.NewEncoder(file)
@@ -188,19 +207,24 @@ func (c *Client) Run() error {
 	return nil
 }
 
-func (c *Client) handleTasks(routinePool *ants.PoolWithFunc) error {
+func (c *Client) handleTasks(routinePool *ants.PoolWithFunc, inFlight *atomic.Int64, notify <-chan struct{}) error {
 	for {
 		item := c.taskList.PopFront()
 		// no more tasks need to handle
 		if item == nil {
-			if routinePool.Running() == 0 {
-				break
+			if inFlight.Load() == 0 {
+				if c.taskList.Len() == 0 {
+					break
+				}
+				continue
 			}
-			time.Sleep(1 * time.Second)
+			<-notify
 			continue
 		}
 
+		inFlight.Add(1)
 		if err := routinePool.Invoke(item); err != nil {
+			inFlight.Add(-1)
 			return fmt.Errorf("failed to invoke routine: %v", err)
 		}
 	}

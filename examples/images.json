@@ -3,5 +3,10 @@
     "quay.io/coreos/kube-rbac-proxy:v1.0": "quay.io/ruohe/kube-rbac-proxy",
     "quay.io/coreos/kube-rbac-proxy:v1.0,v2.0": "quay.io/ruohe/kube-rbac-proxy",
     "quay.io/coreos/kube-rbac-proxy:v1.1": ["quay.io/ruohe/kube-rbac-proxy1", "quay.io/ruohe/kube-rbac-proxy2"],
-    "quay.io/coreos/kube-rbac-proxy:/a+/": "quay.io/ruohe/kube-rbac-proxy"
+    "quay.io/coreos/kube-rbac-proxy:/a+/": "quay.io/ruohe/kube-rbac-proxy",
+    "quay.io/coreos/kube-rbac-proxy:v2.0": {
+        "dest": "quay.io/ruohe/kube-rbac-proxy",
+        "platforms": ["linux/amd64", "linux/arm64"],
+        "skip_unknown": true
+    }
 }

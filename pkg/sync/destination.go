@@ -125,6 +125,7 @@ func (i *ImageDestination) GetManifest(instanceDigest *digest.Digest) []byte {
 		// if the source cannot be created, manifest not exist
 		return nil
 	}
+	defer source.Close()
 
 	tManifestByte, mineType, err := source.GetManifest(i.ctx, instanceDigest)
 	if err != nil {
@@ -168,13 +169,12 @@ func (i *ImageDestination) GetManifest(instanceDigest *digest.Digest) []byte {
 
 // PutABlob push a blob to destination image
 func (i *ImageDestination) PutABlob(blob io.ReadCloser, blobInfo types.BlobInfo) error {
+	defer blob.Close()
+
 	_, err := i.destination.PutBlob(i.ctx, blob, types.BlobInfo{
 		Digest: blobInfo.Digest,
 		Size:   blobInfo.Size,
 	}, NoCache, true)
-
-	// io.ReadCloser need to be close
-	defer blob.Close()
 
 	return err
 }
@@ -191,6 +191,9 @@ func (i *ImageDestination) CheckBlobExist(blobInfo types.BlobInfo) (bool, error)
 
 // Close a ImageDestination
 func (i *ImageDestination) Close() error {
+	if i.destination == nil {
+		return nil
+	}
 	return i.destination.Close()
 }
 

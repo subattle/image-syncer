@@ -14,7 +14,7 @@ type RuleTask struct {
 	source      string
 	destination string
 
-	osFilterList, archFilterList []string
+	manifestFilter types.ManifestFilter
 
 	getAuthFunc func(repository string) types.Auth
 
@@ -22,7 +22,7 @@ type RuleTask struct {
 }
 
 func NewRuleTask(source, destination string,
-	osFilterList, archFilterList []string,
+	manifestFilter types.ManifestFilter,
 	getAuthFunc func(repository string) types.Auth, forceUpdate bool) (*RuleTask, error) {
 	if source == "" {
 		return nil, fmt.Errorf("source url should not be empty")
@@ -36,8 +36,7 @@ func NewRuleTask(source, destination string,
 		source:         source,
 		destination:    destination,
 		getAuthFunc:    getAuthFunc,
-		osFilterList:   osFilterList,
-		archFilterList: archFilterList,
+		manifestFilter: manifestFilter,
 		forceUpdate:    forceUpdate,
 	}, nil
 }
@@ -52,7 +51,7 @@ func (r *RuleTask) Run() ([]Task, string, error) {
 	// if source tag is not specific, get all tags of this source repo
 	sourceURLs, err := utils.GenerateRepoURLs(r.source, r.listAllTags)
 	if err != nil {
-		return nil, "", fmt.Errorf("source url %s format error: %v", r.source, err)
+		return nil, "", fmt.Errorf("destination url %s format error: %v", r.destination, err)
 	}
 
 	// if destination tags or digest is not specific, reuse tags or digest of sourceURLs
@@ -64,7 +63,7 @@ func (r *RuleTask) Run() ([]Task, string, error) {
 		return result, nil
 	})
 	if err != nil {
-		return nil, "", fmt.Errorf("source url %s format error: %v", r.source, err)
+		return nil, "", fmt.Errorf("destination url %s format error: %v", r.destination, err)
 	}
 
 	// TODO: remove duplicated sourceURL and destinationURL pair?
@@ -79,7 +78,7 @@ func (r *RuleTask) Run() ([]Task, string, error) {
 			NewURLTask(s, destinationURLs[index],
 				r.getAuthFunc(s.GetURLWithoutTagOrDigest()),
 				r.getAuthFunc(destinationURLs[index].GetURLWithoutTagOrDigest()),
-				r.osFilterList, r.archFilterList, r.forceUpdate,
+				r.manifestFilter, r.forceUpdate,
 			),
 		)
 	}

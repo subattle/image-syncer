@@ -19,11 +19,17 @@
             "insecure": true  
         }
     },
+    "skip_unknown": true,
+    "platforms": ["linux/amd64", "linux/arm64"],
     "images": {
         "quay.io/coreos/kube-rbac-proxy": "quay.io/ruohe/kube-rbac-proxy",
 
         "quay.io/coreos/kube-rbac-proxy:v1.0": "quay.io/ruohe/kube-rbac-proxy",
 
-        "quay.io/coreos/kube-rbac-proxy:v1.0,v2.0": "quay.io/ruohe/kube-rbac-proxy"
+        "quay.io/coreos/kube-rbac-proxy:v1.0,v2.0": {
+            "dest": "quay.io/ruohe/kube-rbac-proxy",
+            "platforms": ["linux/amd64"],
+            "skip_unknown": true
+        }
     }
 }

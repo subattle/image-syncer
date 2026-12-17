@@ -20,18 +20,22 @@ type Config struct {
 	// the authentication information of each registry
 	AuthList map[string]types.Auth `json:"auth" yaml:"auth"`
 
-	// a <source_repo>:<dest_repo> map
+	// a <source_repo>:<dest_repo|rule> map
 	ImageList map[string]interface{} `json:"images" yaml:"images"`
 
-	// only images with selected os can be sync
-	osFilterList []string
-	// only images with selected architecture can be sync
-	archFilterList []string
+	// global manifest filter options configurable in config.yaml/json
+	Platforms   []string `json:"platforms,omitempty" yaml:"platforms,omitempty"`
+	OS          []string `json:"os,omitempty" yaml:"os,omitempty"`
+	Arch        []string `json:"arch,omitempty" yaml:"arch,omitempty"`
+	SkipUnknown *bool    `json:"skip_unknown,omitempty" yaml:"skip_unknown,omitempty"`
+
+	// effective global manifest filter after merging config file and CLI flags
+	manifestFilter types.ManifestFilter
 }
 
 // NewSyncConfig creates a Config struct
 func NewSyncConfig(configFile, authFilePath, imageFilePath string,
-	osFilterList, archFilterList []string, logger *logrus.Logger) (*Config, error) {
+	cliFilter types.ManifestFilter, logger *logrus.Logger) (*Config, error) {
 	if len(configFile) == 0 && len(imageFilePath) == 0 {
 		return nil, fmt.Errorf("neither config.json nor images.json is provided")
 	}
@@ -53,15 +57,28 @@ func NewSyncConfig(configFile, authFilePath, imageFilePath string,
 				return nil, fmt.Errorf("decode auth file %v error: %v", authFilePath, err)
 			}
 		}
-		config.AuthList = expandEnv(config.AuthList)
 
 		if err := openAndDecode(imageFilePath, &config.ImageList); err != nil {
 			return nil, fmt.Errorf("decode image file %v error: %v", imageFilePath, err)
 		}
 	}
 
-	config.osFilterList = osFilterList
-	config.archFilterList = archFilterList
+	config.AuthList = expandEnv(config.AuthList)
+
+	fileFilter := types.ManifestFilter{
+		Platforms:   utils.RemoveEmptyItems(config.Platforms),
+		OS:          utils.RemoveEmptyItems(config.OS),
+		Arch:        utils.RemoveEmptyItems(config.Arch),
+		SkipUnknown: config.SkipUnknown,
+	}
+	if err := fileFilter.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid global manifest filter in config: %v", err)
+	}
+	if err := cliFilter.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid CLI manifest filter: %v", err)
+	}
+
+	config.manifestFilter = fileFilter.Merge(cliFilter)
 
 	return &config, nil
 }
@@ -82,6 +99,7 @@ func openAndDecode(filePath string, target interface{}) error {
 	if err != nil {
 		return fmt.Errorf("open file %v error: %v", filePath, err)
 	}
+	defer file.Close()
 
 	if strings.HasSuffix(filePath, ".yaml") || strings.HasSuffix(filePath, ".yml") {
 		decoder := yaml.NewDecoder(file)
@@ -107,6 +125,7 @@ func (c *Config) GetAuth(repository string) (types.Auth, bool) {
 	for key, value := range c.AuthList {
 		if matched := utils.RepoMathPrefix(repository, key); matched {
 			if len(key) > prefixLen {
+				prefixLen = len(key)
 				auth = value
 				exist = true
 			}
