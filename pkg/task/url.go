@@ -4,14 +4,14 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/AliyunContainerService/image-syncer/pkg/utils/types"
+	"github.com/subattle/image-syncer/pkg/utils/types"
 
-	"github.com/AliyunContainerService/image-syncer/pkg/concurrent"
+	"github.com/subattle/image-syncer/pkg/concurrent"
 	"github.com/containers/image/v5/manifest"
 
-	"github.com/AliyunContainerService/image-syncer/pkg/utils"
+	"github.com/subattle/image-syncer/pkg/utils"
 
-	"github.com/AliyunContainerService/image-syncer/pkg/sync"
+	"github.com/subattle/image-syncer/pkg/sync"
 )
 
 // URLTask converts an image RepoURL pair (specific tag) to BlobTask(s) and ManifestTask(s).

@@ -1,7 +1,7 @@
 package main
 
 import (
-	"github.com/AliyunContainerService/image-syncer/cmd"
+	"github.com/subattle/image-syncer/cmd"
 )
 
 func main() {

@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AliyunContainerService/image-syncer/pkg/concurrent"
-	"github.com/AliyunContainerService/image-syncer/pkg/sync"
-	"github.com/AliyunContainerService/image-syncer/pkg/task"
+	"github.com/subattle/image-syncer/pkg/concurrent"
+	"github.com/subattle/image-syncer/pkg/sync"
+	"github.com/subattle/image-syncer/pkg/task"
 	"github.com/panjf2000/ants/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

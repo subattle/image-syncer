@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	utiltypes "github.com/AliyunContainerService/image-syncer/pkg/utils/types"
+	utiltypes "github.com/subattle/image-syncer/pkg/utils/types"
 	"github.com/containers/image/v5/manifest"
 	"github.com/containers/image/v5/types"
 	"github.com/opencontainers/go-digest"

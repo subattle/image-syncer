@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/AliyunContainerService/image-syncer/pkg/utils/types"
+	"github.com/subattle/image-syncer/pkg/utils/types"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

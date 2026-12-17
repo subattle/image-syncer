@@ -1,4 +1,4 @@
-module github.com/AliyunContainerService/image-syncer
+module github.com/subattle/image-syncer
 
 go 1.20
 

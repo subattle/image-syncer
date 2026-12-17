@@ -6,11 +6,11 @@ import (
 	"os"
 	"strings"
 
-	"github.com/AliyunContainerService/image-syncer/pkg/utils/types"
+	"github.com/subattle/image-syncer/pkg/utils/types"
 
 	"github.com/sirupsen/logrus"
 
-	"github.com/AliyunContainerService/image-syncer/pkg/utils"
+	"github.com/subattle/image-syncer/pkg/utils"
 
 	"gopkg.in/yaml.v2"
 )

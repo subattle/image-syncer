@@ -12,9 +12,9 @@ import (
 	"github.com/sirupsen/logrus"
 	"gopkg.in/yaml.v2"
 
-	"github.com/AliyunContainerService/image-syncer/pkg/concurrent"
-	"github.com/AliyunContainerService/image-syncer/pkg/task"
-	"github.com/AliyunContainerService/image-syncer/pkg/utils/types"
+	"github.com/subattle/image-syncer/pkg/concurrent"
+	"github.com/subattle/image-syncer/pkg/task"
+	"github.com/subattle/image-syncer/pkg/utils/types"
 )
 
 // Client describes a synchronization client

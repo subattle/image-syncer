@@ -5,7 +5,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/AliyunContainerService/image-syncer/pkg/utils/types"
+	"github.com/subattle/image-syncer/pkg/utils/types"
 	"github.com/opencontainers/go-digest"
 
 	"github.com/containers/image/v5/manifest"

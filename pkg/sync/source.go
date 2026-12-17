@@ -6,8 +6,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/AliyunContainerService/image-syncer/pkg/utils"
-	"github.com/AliyunContainerService/image-syncer/pkg/utils/auth"
+	"github.com/subattle/image-syncer/pkg/utils"
+	"github.com/subattle/image-syncer/pkg/utils/auth"
 	"github.com/containers/image/v5/docker"
 	"github.com/containers/image/v5/manifest"
 	"github.com/containers/image/v5/types"
